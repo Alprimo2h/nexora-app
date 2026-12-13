@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1b2a4a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Nexora">
+<title>Nexora Ad</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<style>
+  html, body { margin: 0; height: 100%; background: #1b2a4a; overflow: hidden; }
+  #app { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; background: #f5f6fa; }
+  #splash { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+            background: #1b2a4a; color: #fff; font-family: Tahoma, Arial, sans-serif; z-index: 5; transition: opacity .3s; }
+  #splash img { width: 180px; height: 180px; border-radius: 36px; }
+  #splash p { opacity: .7; margin-top: 18px; font-size: 14px; }
+  #splash.hide { opacity: 0; pointer-events: none; }
+</style>
+</head>
+<body>
+<div id="splash"><img src="icon-512.png" alt="Nexora"><p>⏳ بيفتح…</p></div>
+<iframe id="app" allow="clipboard-write; camera; geolocation" title="Nexora Ad"></iframe>
+
+<script>
+// ⚙️ لينك الأبلكيشن (Deploy → Manage deployments → URL) — لو اتغير، غيّره هنا بس
+const APP = 'https://script.google.com/macros/s/AKfycbzs-l7A-fNQnC2L68qYpQX0izsOKiUQNz4XRxPzKjKoKh0MnfzHQPYHU5O5GG9He37o/exec';
+
+const frame = document.getElementById('app');
+const splash = document.getElementById('splash');
+const withShell = u => u + (u.indexOf('?') > -1 ? '&' : '?') + 'shell=1';
+const isApp = u => typeof u === 'string' && u.indexOf(APP) === 0;
+
+// افتح آخر صفحة كنت عليها (فيها توكن الدخول) — لو الجلسة خلصت هتظهر صفحة الدخول عادي
+let start = withShell(APP);
+try { const last = localStorage.getItem('nx_last'); if (isApp(last)) start = last; } catch (e) {}
+frame.src = start;
+frame.addEventListener('load', () => splash.classList.add('hide'));
+setTimeout(() => splash.classList.add('hide'), 8000);
+
+// الأبلكيشن بيطلب ينتقل لصفحة تانية (دخول / مخزن / خروج) → نغيّرها جوه التطبيق
+window.addEventListener('message', e => {
+  const d = e.data || {};
+  if (!/(\.googleusercontent\.com|script\.google\.com)$/.test(new URL(e.origin).hostname)) return;
+  if (d.nxNav && isApp(d.nxNav)) {
+    const url = d.nxNav.indexOf('shell=1') > -1 ? d.nxNav : withShell(d.nxNav);
+    try { if (/[?&]t=/.test(url)) localStorage.setItem('nx_last', url); else localStorage.removeItem('nx_last'); } catch (err) {}
+    splash.classList.remove('hide');
+    frame.src = url;
+  }
+});
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
+</body>
+</html>
