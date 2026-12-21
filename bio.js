@@ -21,8 +21,8 @@
   var busy = false;
 
   function load() {
-    try { var s = JSON.parse(localStorage.getItem(KEY) || '{}'); s.creds = s.creds || []; s.declined = s.declined || {}; return s; }
-    catch (e) { return { creds: [], declined: {} }; }
+    try { var s = JSON.parse(localStorage.getItem(KEY) || '{}'); s.creds = s.creds || []; s.later = s.later || {}; delete s.declined; return s; }
+    catch (e) { return { creds: [], later: {} }; }
   }
   function save(s) { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch (e) {} }
 
@@ -82,7 +82,12 @@
     elNo = box.querySelector('.no'); elErr = box.querySelector('.er');
     elGo.addEventListener('click', function () { mode === 'login' ? doLogin() : doRegister(); });
     elNo.addEventListener('click', function () {
-      if (mode === 'offer') { var s = load(); s.declined[offer.u] = Date.now(); save(s); send({ nxBio: 'skipped' }); }
+      if (mode === 'offer') {
+        // "مش دلوقتي" بيتحسب بس لو مجرّبش يفعّل — لو التفعيل وقع مش بنأجّل 30 يوم
+        if (!offer.tried) { var s = load(); s.later[offer.u] = Date.now(); save(s); }
+        clearTimeout(saveTimer);
+        send({ nxBio: 'skipped' });
+      }
       hide();
     });
   }
@@ -133,19 +138,32 @@
   }
 
   /* ---------- تفعيل البصمة بعد الدخول بالباسورد ---------- */
-  var offer = null;
+  var offer = null, saveTimer = 0;
   function showOffer(o) {
+    // تجربة تانية بكود جديد بعد ما الحفظ وقع: نفس الشاشة، الزرار يرجع يشتغل
+    if (o.retry && offer && mode === 'offer') {
+      offer.opts = o.opts; offer.used = false;
+      busy = false; elGo.disabled = false; elGo.textContent = '👆 جرّب تاني'; elErr.textContent = '';
+      return;
+    }
     var s = load();
-    var declinedAt = s.declined[o.u] || 0;
+    var laterAt = s.later[o.u] || 0;
     var has = s.creds.some(function (c) { return c.u === o.u; });
-    if (!supported || !platformOk || has || Date.now() - declinedAt < ASK_AGAIN_DAYS * 864e5) { send({ nxBio: 'skipped' }); return; }
-    offer = o;
+    if (!supported || !platformOk || has || Date.now() - laterAt < ASK_AGAIN_DAYS * 864e5) { send({ nxBio: 'skipped' }); return; }
+    offer = { u: o.u, opts: o.opts, used: false, tried: false };
     show('offer', 'تحب تدخل بالبصمة أو الوش على الجهاز ده المرة الجاية بدل الباسورد والكود؟', '👆 فعّل البصمة', 'مش دلوقتي');
+    send({ nxBio: 'offerShown' });       // صفحة الدخول تستنى براحتك من غير ما تدخل لوحدها
   }
 
   function doRegister() {
     if (busy || !offer) return;
+    if (offer.used) {                    // الكود القديم اتستخدم → نطلب واحد جديد
+      busy = true; elGo.disabled = true; elErr.textContent = 'ثانية...';
+      send({ nxBio: 'needOffer' });
+      return;
+    }
     busy = true; elGo.disabled = true; elErr.textContent = '';
+    offer.tried = true;
     var o = offer.opts;
     navigator.credentials.create({
       publicKey: {
@@ -165,7 +183,15 @@
         attestationObject: toB64u(cred.response.attestationObject),
         label: deviceLabel()
       } });
+      offer.used = true;
       elErr.textContent = 'بيتحفظ...';
+      // لو السيرفر مردّش خلال 30 ثانية منسيبكش متعلّق
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(function () {
+        if (mode !== 'offer') return;
+        err('الحفظ اتأخر — دوس "جرّب تاني" أو "مش دلوقتي"');
+        elGo.textContent = '👆 جرّب تاني';
+      }, 30000);
     }).catch(function (e) {
       if (e && e.name === 'InvalidStateError') { err('البصمة متفعّلة على الجهاز ده قبل كده'); return; }
       err(e && e.name === 'NotAllowedError' ? 'اتلغت — دوس تاني أو "مش دلوقتي"' : 'مقدرناش نفعّل البصمة على الجهاز ده');
@@ -198,15 +224,18 @@
         showOffer(m);
         break;
       case 'registered':     // السيرفر حفظ البصمة
+        clearTimeout(saveTimer);
         var s = load();
         s.creds = s.creds.filter(function (c) { return c.id !== m.id; });
         s.creds.push({ u: m.u, id: m.id, name: deviceLabel(), at: Date.now() });
-        delete s.declined[m.u];
+        delete s.later[m.u];
         save(s);
         hide();
         break;
       case 'registerFailed':
+        clearTimeout(saveTimer);
         err(m.msg || 'مقدرناش نفعّل البصمة');
+        if (elGo) elGo.textContent = '👆 جرّب تاني';
         break;
       case 'hide':
         hide();
